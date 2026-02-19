@@ -308,6 +308,11 @@
         floatModeDesc: "Keep The Room visible while using other apps",
         expandMode: "Expand",
         miniModeNotSupported: "Float mode requires Chrome or Edge browser",
+        undo: "Undo",
+        deleted: "deleted",
+        topicDeleted: "Topic deleted",
+        participantDeleted: "Participant deleted",
+        autoSaved: "Auto-saved",
       },
       fr: {
         appName: "The Room",
@@ -425,6 +430,11 @@
         floatModeDesc: "Garder The Room visible en utilisant d'autres apps",
         expandMode: "Agrandir",
         miniModeNotSupported: "Le mode flottant nécessite Chrome ou Edge",
+        undo: "Annuler",
+        deleted: "supprimé",
+        topicDeleted: "Sujet supprimé",
+        participantDeleted: "Participant supprimé",
+        autoSaved: "Sauvegarde auto",
       }
     };
 
@@ -435,6 +445,11 @@
     const HISTORY_KEY = "the-room-history-v4";
     const LANG_KEY = "the-room-lang";
     const SKIP_PAUSE_KEY = "the-room-skip-pause";
+    const TIMER_KEY = "the-room-timer-v1";
+
+    // Timer persistence
+    const loadTimer = () => { try { const t = localStorage.getItem(TIMER_KEY); return t ? JSON.parse(t) : null; } catch { return null; } };
+    const saveTimer = (t) => { try { if (t) localStorage.setItem(TIMER_KEY, JSON.stringify(t)); else localStorage.removeItem(TIMER_KEY); } catch {} };
 
     const getTemplates = (lang) => ({
       blank: { title: "", duration: "60", topics: [{ id: Date.now(), title: "", notes: "", commitments: [] }] },
@@ -518,6 +533,7 @@
       chevronDown: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>,
       float: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>,
       user: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>,
+      undo: <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-9-9 9 9 0 00-6.36 2.64L3 13"/></svg>,
     };
 
     const formatTime = (secs) => { const absSecs = Math.abs(secs); const mins = Math.floor(absSecs / 60); const s = absSecs % 60; return `${mins}:${s.toString().padStart(2, "0")}`; };
@@ -541,7 +557,19 @@
       <div className={`checkbox ${checked ? "checked" : ""}`} onClick={onChange}>{checked && Icon.check}</div>
     );
 
-    const SaveIndicator = ({ show }) => show ? <div className="save-indicator animate-save">{Icon.check} Saved</div> : null;
+    const SaveIndicator = ({ show, text }) => show ? <div className="save-indicator animate-save">{Icon.check} {text || "Saved"}</div> : null;
+
+    const UndoToast = ({ show, message, onUndo, onDismiss }) => {
+      useEffect(() => { if (show) { const t = setTimeout(onDismiss, 5000); return () => clearTimeout(t); } }, [show, onDismiss]);
+      if (!show) return null;
+      return (
+        <div className="animate-scale" style={{ position: "fixed", bottom: 20, left: "50%", transform: "translateX(-50%)", padding: "12px 16px", background: "#1D1D1F", color: "white", borderRadius: 12, fontSize: "0.9375rem", display: "flex", alignItems: "center", gap: 12, zIndex: 100, boxShadow: "0 4px 20px rgba(0,0,0,0.2)" }}>
+          <span>{message}</span>
+          <button onClick={onUndo} style={{ background: "white", color: "#1D1D1F", border: "none", padding: "6px 12px", borderRadius: 6, fontWeight: 600, cursor: "pointer", fontSize: "0.875rem", display: "flex", alignItems: "center", gap: 4 }}>{Icon.undo} Undo</button>
+          <button onClick={onDismiss} style={{ background: "transparent", border: "none", color: "rgba(255,255,255,0.6)", cursor: "pointer", padding: 4 }}>{Icon.x}</button>
+        </div>
+      );
+    };
 
     const TipBox = ({ text, show, onToggle }) => {
       if (!show) return <button onClick={onToggle} className="btn btn-ghost btn-icon" style={{ opacity: 0.6 }}>{Icon.lightbulb}</button>;
@@ -761,7 +789,7 @@
     // =============================================
     // SETUP PHASE (with participants)
     // =============================================
-    const SetupPhase = ({ session, update }) => {
+    const SetupPhase = ({ session, update, onDeleteParticipant }) => {
       const { t } = useLang();
       const [showTip, setShowTip] = useState(false);
       const [newParticipant, setNewParticipant] = useState("");
@@ -773,7 +801,6 @@
         update({ ...session, participants });
         setNewParticipant("");
       };
-      const removeParticipant = (id) => update({ ...session, participants: session.participants.filter(p => p.id !== id) });
       
       return (
         <div className="animate-in" style={{ maxWidth: 560, margin: "0 auto" }}>
@@ -807,7 +834,7 @@
                   <div key={p.id} className="participant-chip">
                     {Icon.user}
                     <span>{p.name}</span>
-                    <button onClick={() => removeParticipant(p.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, display: "flex", opacity: 0.5 }}>{Icon.x}</button>
+                    <button onClick={() => onDeleteParticipant(p.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, display: "flex", opacity: 0.5 }}>{Icon.x}</button>
                   </div>
                 ))}
               </div>
@@ -820,13 +847,12 @@
     // =============================================
     // AGENDA PHASE
     // =============================================
-    const AgendaPhase = ({ session, update }) => {
+    const AgendaPhase = ({ session, update, onDeleteTopic }) => {
       const { t } = useLang();
       const [copied, setCopied] = useState(false);
       const [showTip, setShowTip] = useState(false);
       const updateTopic = (i, changes) => { const topics = [...session.topics]; topics[i] = { ...topics[i], ...changes }; update({ ...session, topics }); };
       const addTopic = () => update({ ...session, topics: [...session.topics, { id: Date.now(), title: "", notes: "", commitments: [] }] });
-      const removeTopic = (i) => { if (session.topics.length <= 1) return; update({ ...session, topics: session.topics.filter((_, j) => j !== i) }); };
       const moveTopic = (i, dir) => { const j = i + dir; if (j < 0 || j >= session.topics.length) return; const topics = [...session.topics]; [topics[i], topics[j]] = [topics[j], topics[i]]; update({ ...session, topics }); };
       const copyAgenda = async () => {
         let s = `${session.title}\n${session.date} | ${session.time} to ${calcEndTime(session.time, session.duration)}\n`;
@@ -851,7 +877,7 @@
                   <div style={{ width: 26, height: 26, borderRadius: "50%", background: "var(--accent)", color: "white", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.75rem", fontWeight: 600, flexShrink: 0 }}>{i + 1}</div>
                   <input value={topic.title} onChange={e => updateTopic(i, { title: e.target.value })} placeholder={t.topicPlaceholder} style={{ flex: 1, fontSize: "1rem", border: "none", outline: "none", background: "transparent", fontFamily: "inherit", minWidth: 0, minHeight: 28 }} />
                   <div className="reorder-btns desktop-only" style={{ display: "flex", gap: 2 }}><button onClick={() => moveTopic(i, -1)} disabled={i === 0} className="btn btn-ghost btn-icon">{Icon.up}</button><button onClick={() => moveTopic(i, 1)} disabled={i === session.topics.length - 1} className="btn btn-ghost btn-icon">{Icon.down}</button></div>
-                  {session.topics.length > 1 && <button onClick={() => removeTopic(i)} className="btn btn-ghost btn-icon" style={{ opacity: 0.4 }}>{Icon.x}</button>}
+                  {session.topics.length > 1 && <button onClick={() => onDeleteTopic(i)} className="btn btn-ghost btn-icon" style={{ opacity: 0.4 }}>{Icon.x}</button>}
                 </div>
               ))}
             </div>
@@ -880,10 +906,11 @@
       const notesRef = useRef();
       const miniModeRef = useRef();
 
+      // Hex colors for PiP compatibility
       const lenses = {
-        scope: { name: t.scope, color: "var(--blue)", bg: "var(--blue-soft)", textColor: "var(--blue-text)", question: t.scopeQuestion, description: t.scopeDesc, prompts: t.scopePrompts },
-        voices: { name: t.voices, color: "var(--purple)", bg: "var(--purple-soft)", textColor: "var(--purple-text)", question: t.voicesQuestion, description: t.voicesDesc, prompts: t.voicesPrompts },
-        context: { name: t.context, color: "var(--orange)", bg: "var(--orange-soft)", textColor: "var(--orange-text)", question: t.contextQuestion, description: t.contextDesc, prompts: t.contextPrompts },
+        scope: { name: t.scope, color: "#007AFF", bg: "#E5F2FF", textColor: "#0055D4", question: t.scopeQuestion, description: t.scopeDesc, prompts: t.scopePrompts },
+        voices: { name: t.voices, color: "#AF52DE", bg: "#F5E6FA", textColor: "#8944AB", question: t.voicesQuestion, description: t.voicesDesc, prompts: t.voicesPrompts },
+        context: { name: t.context, color: "#FF9500", bg: "#FFF4E5", textColor: "#C45D00", question: t.contextQuestion, description: t.contextDesc, prompts: t.contextPrompts },
       };
 
       const topic = session.topics[session.currentTopicIndex];
@@ -1127,8 +1154,24 @@
       const [session, setSession] = useState(() => load() || null);
       const [showHelp, setShowHelp] = useState(false);
       const [showSaved, setShowSaved] = useState(false);
+      const [showAutoSaved, setShowAutoSaved] = useState(false);
       const [lang, setLangState] = useState(loadLang);
-      const [timerState, setTimerState] = useState({ running: false, elapsed: 0, startedAt: null });
+      
+      // Timer persistence: load saved timer or start fresh
+      const [timerState, setTimerState] = useState(() => {
+        const saved = loadTimer();
+        if (saved && saved.sessionId === load()?.id) {
+          // Resume timer if it was running
+          if (saved.running && saved.pausedAt) {
+            return { running: false, elapsed: saved.elapsed, startedAt: null };
+          }
+          return { running: false, elapsed: saved.elapsed || 0, startedAt: null };
+        }
+        return { running: false, elapsed: 0, startedAt: null };
+      });
+      
+      // Undo state
+      const [undoState, setUndoState] = useState({ show: false, type: null, data: null, message: "" });
 
       const setLang = (l) => { setLangState(l); saveLang(l); };
       const t = translations[lang];
@@ -1136,9 +1179,65 @@
       const setPhase = (p) => update({ ...session, phase: p });
       const canEnterRoom = session?.title?.trim() && session?.topics?.some(x => x.title?.trim());
 
-      useEffect(() => { if (!timerState.running) return; const i = setInterval(() => { setTimerState(prev => ({ ...prev, elapsed: prev.elapsed + 1 })); }, 1000); return () => clearInterval(i); }, [timerState.running]);
+      // Timer tick
+      useEffect(() => { 
+        if (!timerState.running) return; 
+        const i = setInterval(() => { 
+          setTimerState(prev => ({ ...prev, elapsed: prev.elapsed + 1 })); 
+        }, 1000); 
+        return () => clearInterval(i); 
+      }, [timerState.running]);
+      
+      // Save timer state when it changes
+      useEffect(() => {
+        if (session?.id) {
+          saveTimer({ sessionId: session.id, elapsed: timerState.elapsed, running: timerState.running, pausedAt: timerState.running ? null : Date.now() });
+        }
+      }, [timerState.elapsed, timerState.running, session?.id]);
+      
+      // Auto-save indicator every 30 seconds during active session
+      useEffect(() => {
+        if (!session || session.phase === "home") return;
+        const i = setInterval(() => {
+          setShowAutoSaved(true);
+          setTimeout(() => setShowAutoSaved(false), 1500);
+        }, 30000);
+        return () => clearInterval(i);
+      }, [session?.phase]);
 
-      const handleTimerAction = (action) => { if (action === "start") setTimerState(prev => ({ ...prev, running: true, startedAt: Date.now() })); else if (action === "pause") setTimerState(prev => ({ ...prev, running: false })); };
+      const handleTimerAction = (action) => { 
+        if (action === "start") setTimerState(prev => ({ ...prev, running: true, startedAt: Date.now() })); 
+        else if (action === "pause") setTimerState(prev => ({ ...prev, running: false })); 
+      };
+
+      // Undo handlers
+      const handleUndo = () => {
+        if (!undoState.data) return;
+        if (undoState.type === "topic") {
+          const { topic, index } = undoState.data;
+          const topics = [...session.topics];
+          topics.splice(index, 0, topic);
+          update({ ...session, topics });
+        } else if (undoState.type === "participant") {
+          const { participant } = undoState.data;
+          update({ ...session, participants: [...session.participants, participant] });
+        }
+        setUndoState({ show: false, type: null, data: null, message: "" });
+      };
+      
+      const deleteTopic = (index) => {
+        if (session.topics.length <= 1) return;
+        const topic = session.topics[index];
+        const newTopics = session.topics.filter((_, i) => i !== index);
+        update({ ...session, topics: newTopics, currentTopicIndex: Math.min(session.currentTopicIndex, newTopics.length - 1) });
+        setUndoState({ show: true, type: "topic", data: { topic, index }, message: t.topicDeleted });
+      };
+      
+      const deleteParticipant = (id) => {
+        const participant = session.participants.find(p => p.id === id);
+        update({ ...session, participants: session.participants.filter(p => p.id !== id) });
+        setUndoState({ show: true, type: "participant", data: { participant }, message: t.participantDeleted });
+      };
 
       useEffect(() => {
         const handleKey = (e) => {
@@ -1149,14 +1248,29 @@
             if (e.key === "t") handleTimerAction(timerState.running ? "pause" : "start");
           }
           if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); if (session) { addToHistory(session); setShowSaved(true); setTimeout(() => setShowSaved(false), 1500); } }
+          if ((e.metaKey || e.ctrlKey) && e.key === "z" && undoState.show) { e.preventDefault(); handleUndo(); }
         };
         window.addEventListener("keydown", handleKey);
         return () => window.removeEventListener("keydown", handleKey);
-      }, [session, update, timerState.running]);
+      }, [session, update, timerState.running, undoState]);
 
       const handleSave = () => { if (session) { addToHistory(session); setShowSaved(true); setTimeout(() => setShowSaved(false), 1500); } };
-      const startFromTemplate = (template) => { update(createSession(template, lang)); setTimerState({ running: false, elapsed: 0, startedAt: null }); };
-      const openSession = (s) => update({ ...s, phase: s.phase === "home" ? "review" : s.phase });
+      const startFromTemplate = (template) => { 
+        const newSession = createSession(template, lang);
+        update(newSession); 
+        setTimerState({ running: false, elapsed: 0, startedAt: null }); 
+        saveTimer({ sessionId: newSession.id, elapsed: 0, running: false });
+      };
+      const openSession = (s) => {
+        update({ ...s, phase: s.phase === "home" ? "review" : s.phase });
+        // Load timer for this session
+        const saved = loadTimer();
+        if (saved && saved.sessionId === s.id) {
+          setTimerState({ running: false, elapsed: saved.elapsed || 0, startedAt: null });
+        } else {
+          setTimerState({ running: false, elapsed: 0, startedAt: null });
+        }
+      };
       const importSession = (s) => update({ ...s, phase: "review", id: Date.now().toString(36) });
       const continueSession = () => { if (session && session.phase !== "home") setPhase(session.phase); else setPhase("setup"); };
 
@@ -1164,7 +1278,9 @@
 
       return (
         <LangContext.Provider value={{ t, lang, setLang }}>
-          <SaveIndicator show={showSaved} />
+          <SaveIndicator show={showSaved} text={t.saved} />
+          <SaveIndicator show={showAutoSaved && !showSaved} text={t.autoSaved} />
+          <UndoToast show={undoState.show} message={undoState.message} onUndo={handleUndo} onDismiss={() => setUndoState({ show: false, type: null, data: null, message: "" })} />
           {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
           <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
             <header className="no-print" style={{ padding: "12px 18px", borderBottom: "1px solid var(--border-light)", background: "var(--bg-card)" }}>
@@ -1177,8 +1293,8 @@
             </header>
             <main style={{ flex: 1, padding: "20px 18px" }} className="mobile-p-sm">
               <div style={{ maxWidth: 1100, margin: "0 auto" }}>
-                {session.phase === "setup" && <SetupPhase session={session} update={update} />}
-                {session.phase === "agenda" && <AgendaPhase session={session} update={update} />}
+                {session.phase === "setup" && <SetupPhase session={session} update={update} onDeleteParticipant={deleteParticipant} />}
+                {session.phase === "agenda" && <AgendaPhase session={session} update={update} onDeleteTopic={deleteTopic} />}
                 {session.phase === "room" && <RoomPhase session={session} update={update} goToReview={() => setPhase("review")} timerState={timerState} onTimerAction={handleTimerAction} />}
                 {session.phase === "review" && <ReviewPhase session={session} update={update} onSave={handleSave} timerState={timerState} />}
               </div>
